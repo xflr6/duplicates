@@ -48,20 +48,19 @@ class FileInfo(TypedDict):
 def get_file_params(start: os.PathLike[str] | str,
                     dentry: os.PathLike[str] | str, /) -> FileInfo:
     path = pathlib.Path(dentry)
-    stat = path.stat()
     return {'location': path.relative_to(start).as_posix(),
             'name': path.name,
             'ext': path.suffix,
-            'size': stat.st_size,
+            'size': (stat := path.stat()).st_size,
             'mtime': make_datetime(stat.st_mtime)}
 
 
 make_datetime = functools.partial(datetime.datetime.fromtimestamp,
-                                  tz=datetime.timezone.utc)
+                                  tz=datetime.UTC)
 
 
 def adapt_datetime(value: datetime.datetime, /) -> str:
-    assert value.tzinfo is datetime.timezone.utc
+    assert value.tzinfo is datetime.UTC
     return value.isoformat(sep=' ')
 
 
@@ -125,8 +124,7 @@ def build_db(engine: sa.engine.Engine = ENGINE, /, *,
              start: os.PathLike[str] | str = START_DIR,
              recreate: bool = False,
              verbose: bool = False) -> None:
-    db_path = pathlib.Path(engine.url.database)
-    if db_path.exists():
+    if (db_path := pathlib.Path(engine.url.database)).exists():
         if not recreate:
             return
         db_path.unlink()
