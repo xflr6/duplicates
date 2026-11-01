@@ -18,7 +18,7 @@ Dependencies
 ------------
 
 - Python_ 3.11+
-- SQLAlchemy_ 1.4+
+- SQLAlchemy_ 2+
 
 
 .. _SQLite: https://www.sqlite.org
