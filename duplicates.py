@@ -124,20 +124,22 @@ def build_db(engine: sa.engine.Engine = ENGINE, /, *,
              start: os.PathLike[str] | str = START_DIR,
              recreate: bool = False,
              verbose: bool = False) -> None:
-    if (db_path := pathlib.Path(engine.url.database)).exists():
-        if not recreate:
-            return
+    if recreate and (db_path := pathlib.Path(engine.url.database)).exists():
+        engine.dispose()
         db_path.unlink()
 
-    REGISTRY.metadata.create_all(engine)
-
     with engine.begin() as conn:
+        if sa.inspect(conn).has_table(File.__tablename__):
+            return
+
         conn.execute(sa.text('PRAGMA synchronous = OFF'))
         conn.execute(sa.text('PRAGMA journal_mode = MEMORY'))
-        insert_fileinfos(conn, start, verbose=verbose)
-
-    with engine.begin() as conn:
-        add_md5sums(conn, start, verbose=verbose)
+        # Include CREATE TABLE in the transaction even with sqlite3's legacy
+        # transaction control. A failed scan must not leave a reusable table.
+        with conn.begin_nested():
+            REGISTRY.metadata.create_all(conn)
+            insert_fileinfos(conn, start, verbose=verbose)
+            add_md5sums(conn, start, verbose=verbose)
 
 
 def insert_fileinfos(conn: sa.engine.Connection, /, start: os.PathLike[str] | str, *,
@@ -145,8 +147,12 @@ def insert_fileinfos(conn: sa.engine.Connection, /, start: os.PathLike[str] | st
     cols = [f.name for f in File.__table__.columns if f.name != 'md5sum']
     insert_file = sa.insert(File).compile(bind=conn, column_keys=cols)
     assert not insert_file.positional
-    get_params = functools.partial(get_file_params, start)
-    iterparams = map(get_params, iterfilepaths(start, verbose=verbose))
+    # The database can look like an empty file until the scan commits.
+    root = pathlib.Path(start).absolute()
+    database = pathlib.Path(conn.engine.url.database).absolute()
+    iterparams = (get_file_params(root, path)
+                  for path in iterfilepaths(root, verbose=verbose)
+                  if path != database)
 
     # https://docs.python.org/3/library/sqlite3.html#sqlite3.Cursor.executemany
     conn.connection.executemany(insert_file.string, iterparams)
